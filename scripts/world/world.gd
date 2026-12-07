@@ -22,6 +22,10 @@ var _rng := RandomNumberGenerator.new()
 var _rock_material := StandardMaterial3D.new()
 var _prop_material := StandardMaterial3D.new()
 
+## Восходящие потоки: x, z центра, радиус, сила (м/с^2). Заполняется в _build_thermals().
+var thermals: Array[Vector4] = []
+const THERMAL_TOP := 130.0
+
 
 func _ready() -> void:
 	_noise.seed = world_seed
@@ -44,6 +48,7 @@ func _ready() -> void:
 	_build_arch()
 	_build_rocks()
 	_build_trees()
+	_build_thermals()
 
 
 func height_at(x: float, z: float) -> float:
@@ -347,6 +352,57 @@ func _build_trees() -> void:
 	_add_multimesh(trunk_mesh, trunk_t, trunk_c)
 	_add_multimesh(crown_a, crown_a_t, crown_a_c)
 	_add_multimesh(crown_b, crown_b_t, crown_b_c)
+
+
+# --- восходящие потоки ---------------------------------------------------------------
+
+## Подъём воздуха в точке (м/с^2). Сильнее в центре столба и слабее к его вершине.
+func updraft_at(pos: Vector3) -> float:
+	var total := 0.0
+	for t in thermals:
+		var d := Vector2(pos.x - t.x, pos.z - t.y).length() / t.z
+		if d < 1.0:
+			var edge := 1.0 - d
+			total = maxf(total, t.w * edge * edge)
+	if total <= 0.0:
+		return 0.0
+	var ground := height_at(pos.x, pos.z)
+	var fade := 1.0 - clampf((pos.y - ground - 80.0) / (THERMAL_TOP - 80.0), 0.0, 1.0)
+	return total * fade
+
+
+func _build_thermals() -> void:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(1.0, 0.95, 0.75, 0.09)
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var spots: Array[Vector3] = []   # x, z, радиус
+	# три столба вокруг арки: можно кружить и набирать высоту
+	for i in 3:
+		var angle := TAU / 3.0 * i + 0.6
+		spots.append(Vector3(cos(angle) * 58.0, sin(angle) * 58.0, 15.0))
+	# несколько столбов на открытой местности
+	for i in 5:
+		var angle := _rng.randf() * TAU
+		var dist := _rng.randf_range(110.0, map_size * 0.36)
+		spots.append(Vector3(cos(angle) * dist, sin(angle) * dist, _rng.randf_range(14.0, 22.0)))
+
+	for s in spots:
+		thermals.append(Vector4(s.x, s.y, s.z, 6.0))
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = s.z
+		mesh.bottom_radius = s.z
+		mesh.height = THERMAL_TOP
+		mesh.radial_segments = 12
+		mesh.rings = 1
+		var instance := MeshInstance3D.new()
+		instance.mesh = mesh
+		instance.material_override = material
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		instance.position = Vector3(s.x, height_at(s.x, s.y) + THERMAL_TOP * 0.5, s.y)
+		add_child(instance)
 
 
 # --- вспомогательное -----------------------------------------------------------------

@@ -6,11 +6,14 @@ const BIRD_FILES := [
 	"res://data/birds/eagle.tres",
 ]
 const BOUNDS := 330.0
+const RESPAWN_DELAY := 1.5
 
 var world: World
 var bird: Bird
 var rig: CameraRig
 var player: PlayerController
+
+var _respawning := false
 
 
 func _ready() -> void:
@@ -19,6 +22,8 @@ func _ready() -> void:
 
 	bird = Bird.new()
 	bird.data = load(BIRD_FILES[0])
+	bird.updraft = world.updraft_at
+	bird.died.connect(_on_bird_died)
 	add_child(bird)
 
 	rig = CameraRig.new()
@@ -66,6 +71,16 @@ func _select_bird(index: int) -> void:
 
 
 func _respawn() -> void:
+	_respawning = false
 	bird.teleport(world.spawn_position(), 0.0)
 	rig.yaw = 0.0
 	rig.pitch = CameraRig.NEUTRAL_PITCH
+
+
+func _on_bird_died() -> void:
+	if _respawning:
+		return
+	_respawning = true
+	await get_tree().create_timer(RESPAWN_DELAY).timeout
+	if _respawning:
+		_respawn()

@@ -1,38 +1,62 @@
 class_name Hud
 extends CanvasLayer
-## Простой HUD: режим, скорость, высота и подсказка по управлению.
+## HUD: режим, скорость, высота, полоски здоровья и выносливости, подсказка по управлению.
 
 var bird: Bird
 
 var _status := Label.new()
 var _help := Label.new()
+var _bars := Control.new()
 
 const HELP_TEXT := """Земля: WASD - ходьба, Shift - бег, Space - прыжок
-Ctrl (держать) - крылья: мышь вниз = взмах, мышь влево/вправо = крен,
-  ЛКМ/Q - только левое крыло, ПКМ/E - только правое, W/S - нос вниз/вверх
-Отпустил Ctrl в воздухе - автополёт: летит куда смотрит камера, W/S - скорость
-1 / 2 - колибри / орёл    R - вернуться на старт    Esc - мышь"""
+Ctrl (держать) - крылья: мышь вниз = взмах, мышь влево/вправо = крен, ЛКМ/Q и ПКМ/E - только левое/правое крыло
+В воздухе: Space - нос вверх (тормоз), Shift - сложить крылья и нырнуть, S - тормозить, W - форсаж (авто-взмахи)
+Отпустил Ctrl в воздухе - автополёт: планирует туда, куда смотрит камера. F - вкл/выкл авто-взмахи
+1 / 2 - колибри / орёл    R - вернуться на старт    Esc - освободить мышь"""
 
 
 func _ready() -> void:
 	_status.position = Vector2(16.0, 12.0)
-	_status.add_theme_font_size_override("font_size", 20)
-	_status.add_theme_color_override("font_outline_color", Color.BLACK)
-	_status.add_theme_constant_override("outline_size", 6)
+	_style(_status, 20, 6)
 	add_child(_status)
-	_help.position = Vector2(16.0, 620.0)
+	_help.position = Vector2(16.0, 586.0)
 	_help.text = HELP_TEXT
-	_help.add_theme_font_size_override("font_size", 14)
-	_help.add_theme_color_override("font_outline_color", Color.BLACK)
-	_help.add_theme_constant_override("outline_size", 4)
+	_style(_help, 14, 4)
 	add_child(_help)
+	_bars.position = Vector2(16.0, 70.0)
+	_bars.draw.connect(_draw_bars)
+	add_child(_bars)
+
+
+func _style(label: Label, size: int, outline: int) -> void:
+	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", outline)
 
 
 func _process(_delta: float) -> void:
 	if bird == null or bird.data == null:
 		return
-	_status.text = "%s | %s | скорость %d м/с | высота %d м" % [
+	var flap_text := ""
+	if bird.mode == Bird.Mode.AUTO:
+		flap_text = " | авто-взмахи %s" % ("вкл" if bird.auto_flap and not bird.exhausted else "выкл")
+	_status.text = "%s | %s | скорость %d м/с | высота %d м%s" % [
 		bird.data.display_name,
 		Bird.MODE_NAMES[bird.mode],
 		roundi(bird.velocity.length()),
-		roundi(bird.global_position.y)]
+		roundi(bird.global_position.y),
+		flap_text]
+	_bars.queue_redraw()
+
+
+func _draw_bars() -> void:
+	if bird == null or bird.data == null:
+		return
+	_bar(0.0, bird.health / bird.data.max_health, Color(0.85, 0.2, 0.2))
+	var stamina_color := Color(0.9, 0.55, 0.15) if bird.exhausted else Color(0.95, 0.85, 0.25)
+	_bar(18.0, bird.stamina / bird.data.stamina_max, stamina_color)
+
+
+func _bar(y: float, fraction: float, color: Color) -> void:
+	_bars.draw_rect(Rect2(0.0, y, 220.0, 12.0), Color(0.0, 0.0, 0.0, 0.55))
+	_bars.draw_rect(Rect2(1.0, y + 1.0, 218.0 * clampf(fraction, 0.0, 1.0), 10.0), color)
