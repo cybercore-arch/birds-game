@@ -42,12 +42,6 @@ func poll(intent: BirdIntent) -> void:
 	intent.mouse_delta = _mouse
 	_mouse = Vector2.ZERO
 
-	# полёт: те же клавиши, что на земле, но другой смысл
-	intent.nose_up = Input.is_physical_key_pressed(KEY_SPACE)
-	intent.nose_down = Input.is_physical_key_pressed(KEY_SHIFT)
-	intent.boost = Input.is_physical_key_pressed(KEY_W)
-	intent.brake = Input.is_physical_key_pressed(KEY_S)
-
 	if camera_rig:
 		intent.aim_yaw = camera_rig.yaw
 		intent.aim_pitch = camera_rig.pitch

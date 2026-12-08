@@ -14,14 +14,21 @@ var rig: CameraRig
 var player: PlayerController
 
 var _respawning := false
+var _birds: Array[BirdData] = []   ## рабочие копии (панель F1 меняет их, а не файлы)
+var _streaks: WindStreaks
 
 
 func _ready() -> void:
 	world = World.new()
 	add_child(world)
 
+	for path in BIRD_FILES:
+		var copy: BirdData = (load(path) as BirdData).duplicate()
+		copy.set_meta("source_path", path)
+		_birds.append(copy)
+
 	bird = Bird.new()
-	bird.data = load(BIRD_FILES[0])
+	bird.data = _birds[0]
 	bird.updraft = world.updraft_at
 	bird.died.connect(_on_bird_died)
 	add_child(bird)
@@ -37,6 +44,14 @@ func _ready() -> void:
 	var hud := Hud.new()
 	hud.bird = bird
 	add_child(hud)
+
+	var tuner := Tuner.new()
+	tuner.bird = bird
+	add_child(tuner)
+
+	_streaks = WindStreaks.new()
+	_streaks.target = bird
+	add_child(_streaks)
 
 	_select_bird(0)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -63,8 +78,8 @@ func _physics_process(_delta: float) -> void:
 
 
 func _select_bird(index: int) -> void:
-	bird.apply_data(load(BIRD_FILES[index]))
-	rig.distance = maxf(2.5, bird.data.size * 4.5)
+	bird.apply_data(_birds[index])
+	rig.distance = clampf(bird.data.size * bird.data.wing_span * 1.9, 2.4, 12.0)
 	rig.look_height = bird.data.size * 0.6
 	rig.set_target(bird)
 	_respawn()

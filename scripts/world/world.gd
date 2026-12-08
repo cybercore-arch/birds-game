@@ -80,7 +80,7 @@ func _build_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.9
+	env.ambient_light_energy = 0.6
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.72, 0.82, 0.92)
@@ -93,6 +93,7 @@ func _build_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50.0, 35.0, 0.0)
 	sun.shadow_enabled = true
+	sun.light_energy = 0.9
 	sun.directional_shadow_max_distance = 300.0
 	add_child(sun)
 
@@ -373,7 +374,7 @@ func updraft_at(pos: Vector3) -> float:
 
 func _build_thermals() -> void:
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(1.0, 0.95, 0.75, 0.09)
+	material.albedo_color = Color(1.0, 0.95, 0.75, 0.05)
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED

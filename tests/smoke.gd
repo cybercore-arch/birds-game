@@ -19,10 +19,6 @@ class ScriptedController:
 		intent.wing_left = false
 		intent.wing_right = false
 		intent.mouse_delta = Vector2.ZERO
-		intent.nose_up = false
-		intent.nose_down = false
-		intent.boost = false
-		intent.brake = false
 		intent.toggle_auto_flap = false
 		intent.aim_yaw = 0.0
 		intent.aim_pitch = CameraRig.NEUTRAL_PITCH
@@ -56,7 +52,7 @@ func _initialize() -> void:
 		{"name": "takeoff", "frames": 600, "fn": _fn_takeoff},
 		{"name": "glide без авто-взмахов", "frames": 900, "fn": _fn_idle, "auto_flap": false, "fly": 1.0},
 		{"name": "glide с авто-взмахами", "frames": 600, "fn": _fn_idle, "auto_flap": true, "fly": 1.0},
-		{"name": "пикирование (Shift)", "frames": 600, "fn": _fn_dive, "auto_flap": true, "fly": 1.0},
+		{"name": "пикирование (S)", "frames": 600, "fn": _fn_dive, "auto_flap": true, "fly": 1.0},
 		{"name": "разгон с малой скорости", "frames": 360, "fn": _fn_idle, "auto_flap": false, "fly": 0.7},
 		{"name": "срыв и выход из него", "frames": 420, "fn": _fn_idle, "auto_flap": false, "vel": Vector3(0, 0, -3), "pitch": 0.5},
 		{"name": "поворот на 90", "frames": 480, "fn": _fn_turn, "auto_flap": true, "fly": 1.0},
@@ -121,9 +117,6 @@ func _begin(item: Array) -> void:
 		if current.has("thermal"):
 			var t: Vector4 = world.thermals[0]
 			pos = Vector3(t.x, world.height_at(t.x, t.y) + 40.0, t.y + 6.0)
-		bird.global_position = pos
-		bird.yaw = 0.0
-		bird.pitch = current.get("pitch", 0.0)
 		var v: Vector3 = Vector3.ZERO
 		if current.has("fly"):
 			var cruise: float = (bird.data.cruise_speed if current["fly"] >= 1.0 else bird.data.glide_speed * 0.7)
@@ -132,7 +125,7 @@ func _begin(item: Array) -> void:
 			v = current.get("vel", Vector3.ZERO)
 		if current.has("thermal"):
 			v = Vector3(0, 0, -bird.data.glide_speed)
-		bird.velocity = v
+		bird.launch(pos, 0.0, current.get("pitch", 0.0), v)
 	print("\n--- %s | %s ---" % [bird.data.display_name, current["name"]])
 
 
@@ -200,7 +193,7 @@ func _finish(bird: Bird) -> void:
 			_check("скорость около крейсерской (±5)", absf(last["speed"] - d.cruise_speed) < 5.0, "в конце %.1f, крейсер %.1f" % [last["speed"], d.cruise_speed])
 			_check("не разгоняется выше крейсерской больше чем на 2", max_speed <= d.cruise_speed + 2.0, "макс %.1f" % max_speed)
 			_check("тратит выносливость", last["stamina"] < d.stamina_max - 5.0, "осталось %.1f" % last["stamina"])
-		"пикирование (Shift)":
+		"пикирование (S)":
 			_check("пикирование разгоняет выше крейсерской", max_speed > d.cruise_speed + 5.0, "макс %.1f" % max_speed)
 			_check("предел скорости соблюдается", max_speed <= cap + 0.01, "макс %.1f, предел %.1f" % [max_speed, cap])
 			_check("высота платится за скорость", min_y < first["y"] - 15.0, "минимум %.1f" % min_y)
@@ -255,12 +248,12 @@ func _fn_takeoff(frame: int, i: BirdIntent) -> void:
 	# серия взмахов: 4 тика мышь вниз, 4 тика вверх
 	var phase := (frame - 30) % 8
 	i.mouse_delta = Vector2(0, 30) if phase < 4 else Vector2(0, -30)
-	i.nose_up = frame > 120 and frame <= 135
+	i.move.y = 1.0 if (frame > 120 and frame <= 135) else 0.0
 
 
 func _fn_dive(frame: int, i: BirdIntent) -> void:
 	if frame > 60 and frame <= 300:
-		i.nose_down = true
+		i.move.y = -1.0
 
 
 func _fn_turn(_frame: int, i: BirdIntent) -> void:
@@ -268,5 +261,5 @@ func _fn_turn(_frame: int, i: BirdIntent) -> void:
 
 
 func _fn_exhaust(frame: int, i: BirdIntent) -> void:
-	i.boost = true
-	i.nose_up = frame > 600
+	i.wings = true
+	i.mouse_delta = Vector2(0, 30) if (frame % 8) < 4 else Vector2(0, -30)
