@@ -4,7 +4,7 @@ extends SceneTree
 ##   godot --headless --fixed-fps 60 --path . --script res://tests/smoke.gd -- eagle
 ##
 ## Прогоняет сценарии для каждой птицы, печатает измерения и проверяет,
-## что нет бесплатного разгона, планирование работает, срыв выправляется, удары ранят.
+## что полёт управляем: взлёт, крейсер, разгон и торможение, повороты, набор высоты и пике, рывок, выносливость, удары.
 ## Код выхода 1, если хоть одна проверка не прошла.
 
 class ScriptedController:
@@ -19,7 +19,6 @@ class ScriptedController:
 		intent.wing_left = false
 		intent.wing_right = false
 		intent.mouse_delta = Vector2.ZERO
-		intent.toggle_auto_flap = false
 		intent.aim_yaw = 0.0
 		intent.aim_pitch = CameraRig.NEUTRAL_PITCH
 		frame += 1
@@ -41,24 +40,25 @@ var crashed_impact := 0.0
 var died_flag := false
 var failures := 0
 var checks := 0
-var started := false
 
 
 func _initialize() -> void:
 	main_node = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main_node)
-
 	scenarios = [
-		{"name": "takeoff", "frames": 600, "fn": _fn_takeoff},
-		{"name": "glide без авто-взмахов", "frames": 900, "fn": _fn_idle, "auto_flap": false, "fly": 1.0},
-		{"name": "glide с авто-взмахами", "frames": 600, "fn": _fn_idle, "auto_flap": true, "fly": 1.0},
-		{"name": "пикирование (S)", "frames": 600, "fn": _fn_dive, "auto_flap": true, "fly": 1.0},
-		{"name": "разгон с малой скорости", "frames": 360, "fn": _fn_idle, "auto_flap": false, "fly": 0.7},
-		{"name": "срыв и выход из него", "frames": 420, "fn": _fn_idle, "auto_flap": false, "vel": Vector3(0, 0, -3), "pitch": 0.5},
-		{"name": "поворот на 90", "frames": 480, "fn": _fn_turn, "auto_flap": true, "fly": 1.0},
-		{"name": "удар о землю", "frames": 240, "fn": _fn_idle, "auto_flap": false, "vel": Vector3(0, -30, -5), "pitch": -1.2, "above_ground": 12.0},
-		{"name": "выносливость кончается", "frames": 900, "fn": _fn_exhaust, "auto_flap": true, "fly": 1.0},
-		{"name": "восходящий поток", "frames": 120, "fn": _fn_idle, "auto_flap": false, "thermal": true},
+		{"name": "взлёт", "frames": 300, "fn": _fn_takeoff},
+		{"name": "крейсер", "frames": 360, "fn": _fn_idle, "fly": true},
+		{"name": "разгон (W)", "frames": 360, "fn": _fn_sprint, "fly": true},
+		{"name": "торможение (S)", "frames": 360, "fn": _fn_brake, "fly": true},
+		{"name": "взмахи в воздухе (Ctrl)", "frames": 360, "fn": _fn_flap, "fly": true},
+		{"name": "поворот на 90", "frames": 300, "fn": _fn_turn, "fly": true},
+		{"name": "набор высоты", "frames": 480, "fn": _fn_climb, "fly": true},
+		{"name": "пикирование", "frames": 240, "fn": _fn_dive, "fly": true},
+		{"name": "падение и выход", "frames": 420, "fn": _fn_idle, "vel": Vector3(0, 0, -3), "pitch": 0.5},
+		{"name": "рывок в сторону (E)", "frames": 120, "fn": _fn_dash, "fly": true},
+		{"name": "выносливость кончается", "frames": 1000, "fn": _fn_exhaust, "fly": true},
+		{"name": "удар о землю", "frames": 240, "fn": _fn_dive, "fly": true, "above_ground": 60.0},
+		{"name": "восходящий поток", "frames": 120, "fn": _fn_idle, "thermal": true},
 	]
 	var only: Array = OS.get_cmdline_user_args()
 	var bird_indices := [0, 1]
@@ -67,8 +67,8 @@ func _initialize() -> void:
 	elif "hummingbird" in only:
 		bird_indices = [0]
 	for b in bird_indices:
-		for s in scenarios:
-			queue.append([b, s])
+		for sc in scenarios:
+			queue.append([b, sc])
 
 
 func _process(_delta: float) -> bool:
@@ -107,25 +107,24 @@ func _begin(item: Array) -> void:
 	modes_seen.clear()
 	crashed_impact = 0.0
 	died_flag = false
-	bird.auto_flap = current.get("auto_flap", true)
 
 	if current.has("fly") or current.has("vel") or current.has("thermal"):
 		var pos := FLY_START
 		var world: World = main_node.world
 		if current.has("above_ground"):
 			pos.y = world.height_at(pos.x, pos.z) + current["above_ground"]
-		if current.has("thermal"):
+		var v := Vector3.ZERO
+		if current.has("fly"):
+			v = Vector3(0, 0, -bird.data.cruise_speed)
+		elif current.has("thermal"):
 			var t: Vector4 = world.thermals[0]
 			pos = Vector3(t.x, world.height_at(t.x, t.y) + 40.0, t.y + 6.0)
-		var v: Vector3 = Vector3.ZERO
-		if current.has("fly"):
-			var cruise: float = (bird.data.cruise_speed if current["fly"] >= 1.0 else bird.data.glide_speed * 0.7)
-			v = Vector3(0, 0, -cruise)
+			v = Vector3(0, 0, -bird.data.cruise_speed)
 		else:
 			v = current.get("vel", Vector3.ZERO)
-		if current.has("thermal"):
-			v = Vector3(0, 0, -bird.data.glide_speed)
 		bird.launch(pos, 0.0, current.get("pitch", 0.0), v)
+	else:
+		bird.teleport(Vector3(150, main_node.world.height_at(150, 160) + 0.5, 160), 0.0)
 	print("\n--- %s | %s ---" % [bird.data.display_name, current["name"]])
 
 
@@ -135,7 +134,7 @@ func _record(bird: Bird) -> void:
 	samples.append({
 		"t": t, "mode": bird.mode, "y": bird.global_position.y,
 		"speed": bird.velocity.length(), "vy": bird.velocity.y,
-		"stamina": bird.stamina, "health": bird.health,
+		"stamina": bird.stamina, "health": bird.health, "exhausted": bird.exhausted,
 		"yaw": bird.yaw, "roll": bird.roll, "pos": bird.global_position,
 	})
 	if ctrl.frame % 60 == 0:
@@ -157,73 +156,96 @@ func _finish(bird: Bird) -> void:
 	var first: Dictionary = samples[0]
 	var last: Dictionary = samples[samples.size() - 1]
 	var max_speed := 0.0
-	var min_y := 1e9
+	var min_speed := 1e9
 	var max_y := -1e9
+	var min_y := 1e9
 	var max_roll := 0.0
 	for s in samples:
 		max_speed = maxf(max_speed, s["speed"])
-		min_y = minf(min_y, s["y"])
+		min_speed = minf(min_speed, s["speed"])
 		max_y = maxf(max_y, s["y"])
+		min_y = minf(min_y, s["y"])
 		max_roll = maxf(max_roll, absf(s["roll"]))
-	var cap := d.glide_speed * 2.6
 	match current["name"]:
-		"takeoff":
-			_check("взлетает (высота над стартом > 15 м)", max_y - first["y"] > 15.0, "набрал %.1f м" % (max_y - first["y"]))
-			_check("скорость не выше предела", max_speed <= cap + 0.01, "макс %.1f" % max_speed)
-			var liftoff_speed := -1.0
+		"взлёт":
+			_check("взлетает (набрал > 5 м)", max_y - first["y"] > 5.0, "набрал %.1f м" % (max_y - first["y"]))
+			var t_fly := -1.0
 			for s in samples:
-				if s["y"] - first["y"] > 3.0:
-					liftoff_speed = s["speed"]
+				if s["mode"] == Bird.Mode.AUTO:
+					t_fly = s["t"]
 					break
-			var can_hover: bool = d.max_flap_accel * d.flap_lift_ratio > 9.8
-			if can_hover:
-				_check("умеет зависать: отрывается почти с места", liftoff_speed >= 0.0, "скорость при отрыве %.1f" % liftoff_speed)
-			else:
-				_check("не умеет зависать: нужен разбег (скорость при отрыве >= 5)", liftoff_speed >= 5.0, "скорость при отрыве %.1f" % liftoff_speed)
-		"glide без авто-взмахов":
-			_check("не разгоняется бесплатно (макс скорость <= начальной + 0.5)", max_speed <= first["speed"] + 0.5, "начало %.1f макс %.1f" % [first["speed"], max_speed])
-			_check("скорость падает до скорости планирования", last["speed"] < first["speed"], "в конце %.1f" % last["speed"])
-			var mid: Dictionary = samples[samples.size() - 420]
-			var sink: float = (mid["y"] - last["y"]) / (last["t"] - mid["t"])
-			_check("в установившемся планировании снижается умеренно (0.5..4 м/с)", sink > 0.5 and sink < 4.0, "%.2f м/с на скорости %.1f" % [sink, last["speed"]])
-			_check("не срывается", not modes_seen.has("Падение"), str(modes_seen.keys()))
-		"glide с авто-взмахами":
-			var drop: float = first["y"] - last["y"]
-			_check("держит высоту (потеря < 12 м за 10 с)", drop < 12.0, "потеря %.1f м" % drop)
-			_check("скорость около крейсерской (±5)", absf(last["speed"] - d.cruise_speed) < 5.0, "в конце %.1f, крейсер %.1f" % [last["speed"], d.cruise_speed])
-			_check("не разгоняется выше крейсерской больше чем на 2", max_speed <= d.cruise_speed + 2.0, "макс %.1f" % max_speed)
-			_check("тратит выносливость", last["stamina"] < d.stamina_max - 5.0, "осталось %.1f" % last["stamina"])
-		"пикирование (S)":
-			_check("пикирование разгоняет выше крейсерской", max_speed > d.cruise_speed + 5.0, "макс %.1f" % max_speed)
-			_check("предел скорости соблюдается", max_speed <= cap + 0.01, "макс %.1f, предел %.1f" % [max_speed, cap])
-			_check("высота платится за скорость", min_y < first["y"] - 15.0, "минимум %.1f" % min_y)
-		"разгон с малой скорости":
-			_check("без взмахов разгон идёт только за счёт высоты (скорость не больше скорости планирования)", max_speed <= d.glide_speed + 1.0, "начало %.1f макс %.1f, планирование %.1f" % [first["speed"], max_speed, d.glide_speed])
-		"срыв и выход из него":
-			_check("попадает в режим падения", modes_seen.has("Падение"), str(modes_seen.keys()))
-			_check("выходит из срыва в автополёт", last["mode"] == Bird.Mode.AUTO or last["mode"] == Bird.Mode.GROUND, Bird.MODE_NAMES[last["mode"]])
-			_check("теряет не больше 90 м", first["y"] - min_y < 90.0, "потеря %.1f" % (first["y"] - min_y))
+			_check("переходит в полёт за 3.5 с", t_fly >= 0.0 and t_fly < 3.5, "через %.2f с" % t_fly)
+		"крейсер":
+			_check("скорость держится у крейсерской (±1.5)", absf(last["speed"] - d.cruise_speed) < 1.5, "в конце %.1f, крейсер %.1f" % [last["speed"], d.cruise_speed])
+			_check("высота не теряется без команды (±3 м)", absf(last["y"] - first["y"]) < 3.0, "изменение %.1f м" % (last["y"] - first["y"]))
+		"разгон (W)":
+			_check("W разгоняет до максимума (±2) за 4 с", absf(max_speed - d.max_speed) < 2.0, "макс %.1f, цель %.1f" % [max_speed, d.max_speed])
+			_check("выносливость тратится", last["stamina"] < first["stamina"], "%.1f -> %.1f" % [first["stamina"], last["stamina"]])
+		"торможение (S)":
+			_check("S тормозит почти до brake_speed (±1.5)", absf(last["speed"] - d.brake_speed) < 1.5, "в конце %.1f, цель %.1f" % [last["speed"], d.brake_speed])
+			_check("торможение не роняет в падение", not modes_seen.has("Падение"), str(modes_seen.keys()))
+		"взмахи в воздухе (Ctrl)":
+			_check("Ctrl разгоняет до flap_boost_speed (±2)", absf(max_speed - d.flap_boost_speed) < 2.0, "макс %.1f, цель %.1f" % [max_speed, d.flap_boost_speed])
+			_check("выносливость тратится", last["stamina"] < first["stamina"] - 10.0, "%.1f -> %.1f" % [first["stamina"], last["stamina"]])
 		"поворот на 90":
-			var turned: float = absf(wrapf(last["yaw"] - first["yaw"], -PI, PI))
-			_check("поворачивает примерно на заданный угол (±0.3 рад)", absf(turned - 1.5) < 0.3, "повернул %.2f рад" % turned)
-			_check("кренится при повороте (> 0.25 рад)", max_roll > 0.25, "макс крен %.2f" % max_roll)
-			_check("не теряет больше 30 м", first["y"] - min_y < 30.0, "потеря %.1f" % (first["y"] - min_y))
-			_check("скорость в разумных пределах", max_speed <= d.cruise_speed + 5.0, "макс %.1f" % max_speed)
-		"удар о землю":
-			_check("удар зафиксирован", crashed_impact > d.crash_speed, "сила %.1f" % crashed_impact)
-			_check("здоровье упало или птица погибла", last["health"] < d.max_health or died_flag, "hp %.1f" % last["health"])
-			_check("оглушение включалось", modes_seen.has("Оглушён"), str(modes_seen.keys()))
+			var t_turn := -1.0
+			for s in samples:
+				if absf(s["yaw"] - 1.5) < 0.09:
+					t_turn = s["t"]
+					break
+			_check("разворачивается на курс камеры быстрее 2 с", t_turn >= 0.0 and t_turn < 2.0, "за %.2f с" % t_turn)
+			_check("крен виден при повороте, но не больше предела", max_roll > 0.2 and max_roll <= deg_to_rad(d.max_bank_deg) + 0.15, "макс %.2f рад" % max_roll)
+			_check("перелёт курса небольшой (<0.3 рад)", _max_yaw(1.5) < 1.8, "макс курс %.2f" % _max_yaw(1.5))
+			_check("высота не теряется на вираже (±5 м)", absf(last["y"] - first["y"]) < 5.0, "изменение %.1f м" % (last["y"] - first["y"]))
+		"набор высоты":
+			_check("камера вверх набирает высоту (> 15 м)", max_y - first["y"] > 15.0, "набрал %.1f м" % (max_y - first["y"]))
+			_check("набор не роняет в падение", not modes_seen.has("Падение"), str(modes_seen.keys()))
+			_check("скорость падает при наборе, но не ниже порога", min_speed >= d.min_flight_speed * 0.85, "мин %.1f" % min_speed)
+		"пикирование":
+			_check("пике разгоняет выше крейсера", max_speed > d.cruise_speed + 5.0, "макс %.1f" % max_speed)
+			_check("скорость не выше предела", max_speed <= d.max_dive_speed + 0.5, "макс %.1f, предел %.1f" % [max_speed, d.max_dive_speed])
+			_check("теряет высоту", first["y"] - min_y > 30.0, "потерял %.1f м" % (first["y"] - min_y))
+		"падение и выход":
+			_check("есть режим падения", modes_seen.has("Падение"), str(modes_seen.keys()))
+			_check("возвращается в полёт", modes_seen.has("Полёт"), str(modes_seen.keys()))
+		"рывок в сторону (E)":
+			var dx: float = last["pos"].x - first["pos"].x
+			_check("рывок смещает вправо больше чем на 3 м", dx > 3.0, "сдвиг %.1f м" % dx)
 		"выносливость кончается":
 			var min_stamina := 1e9
+			var got_exhausted := false
 			for s in samples:
 				min_stamina = minf(min_stamina, s["stamina"])
-			_check("выносливость доходит до нуля при форсаже", min_stamina <= 0.5, "минимум %.1f" % min_stamina)
+				got_exhausted = got_exhausted or s["exhausted"]
+			_check("выносливость доходит до нуля", min_stamina <= 0.5, "минимум %.1f" % min_stamina)
+			_check("наступает истощение", got_exhausted, "")
+			var worst := 0.0
+			var since := -1.0
+			for s in samples:
+				if not s["exhausted"]:
+					since = -1.0
+					continue
+				if since < 0.0:
+					since = s["t"]
+				if s["t"] - since > 2.0:
+					worst = maxf(worst, s["speed"])
+			_check("через 2 с после истощения скорость не выше крейсера (+3)", worst < d.cruise_speed + 3.0, "макс %.1f" % worst)
+		"удар о землю":
+			_check("удар зафиксирован", crashed_impact > d.crash_speed, "скорость удара %.1f" % crashed_impact)
+			_check("здоровье упало или птица погибла", died_flag or last["health"] < d.max_health, "%.1f" % last["health"])
+			_check("оглушение включалось", modes_seen.has("Оглушён"), str(modes_seen.keys()))
 		"восходящий поток":
-			var gain: float = last["y"] - first["y"]
 			var best := 0.0
 			for s in samples:
 				best = maxf(best, s["vy"])
-			_check("в потоке есть подъём (вертикальная скорость > 0)", best > 0.0, "макс vy %.2f, прирост высоты %.1f" % [best, gain])
+			_check("в потоке есть подъём (вертикальная скорость > 0)", best > 0.0, "макс vy %.2f" % best)
+
+
+func _max_yaw(_target: float) -> float:
+	var m := -9.0
+	for s in samples:
+		m = maxf(m, s["yaw"])
+	return m
 
 
 func _check(label: String, ok: bool, detail: String) -> void:
@@ -246,20 +268,40 @@ func _fn_takeoff(frame: int, i: BirdIntent) -> void:
 	if frame == 30:
 		i.jump = true
 	# серия взмахов: 4 тика мышь вниз, 4 тика вверх
-	var phase := (frame - 30) % 8
-	i.mouse_delta = Vector2(0, 30) if phase < 4 else Vector2(0, -30)
-	i.move.y = 1.0 if (frame > 120 and frame <= 135) else 0.0
+	var phase := (frame - 30) % 12
+	i.mouse_delta = Vector2(0, 40) if phase < 4 else Vector2(0, -20)
+	if frame > 70:
+		i.aim_pitch = 0.3   # после отрыва тянем камеру вверх
 
 
-func _fn_dive(frame: int, i: BirdIntent) -> void:
-	if frame > 60 and frame <= 300:
-		i.move.y = -1.0
+func _fn_sprint(_frame: int, i: BirdIntent) -> void:
+	i.move.y = 1.0
+
+
+func _fn_brake(_frame: int, i: BirdIntent) -> void:
+	i.move.y = -1.0
+
+
+func _fn_flap(_frame: int, i: BirdIntent) -> void:
+	i.wings = true
 
 
 func _fn_turn(_frame: int, i: BirdIntent) -> void:
 	i.aim_yaw = 1.5
 
 
-func _fn_exhaust(frame: int, i: BirdIntent) -> void:
+func _fn_climb(_frame: int, i: BirdIntent) -> void:
+	i.aim_pitch = 0.5
+
+
+func _fn_dive(_frame: int, i: BirdIntent) -> void:
+	i.aim_pitch = -1.3
+
+
+func _fn_dash(frame: int, i: BirdIntent) -> void:
+	i.wing_right = frame >= 10 and frame < 14
+
+
+func _fn_exhaust(_frame: int, i: BirdIntent) -> void:
 	i.wings = true
-	i.mouse_delta = Vector2(0, 30) if (frame % 8) < 4 else Vector2(0, -30)
+	i.move.y = 1.0

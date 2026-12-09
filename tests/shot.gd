@@ -8,13 +8,12 @@ class Pilot:
 	var turn := false
 	var dive := false
 	func poll(intent: BirdIntent) -> void:
-		intent.move = Vector2(0, -1) if dive else Vector2.ZERO
+		intent.move = Vector2.ZERO
 		intent.jump = false
 		intent.wings = false
 		intent.mouse_delta = Vector2.ZERO
-		intent.toggle_auto_flap = false
 		intent.aim_yaw = 1.2 if turn else 0.0
-		intent.aim_pitch = CameraRig.NEUTRAL_PITCH
+		intent.aim_pitch = -1.3 if dive else CameraRig.NEUTRAL_PITCH
 
 var main_node: Node3D
 var pilot := Pilot.new()
@@ -39,7 +38,6 @@ func _process(_delta: float) -> bool:
 	if frames == 2:
 		main_node._select_bird(bird_index)
 		b.controller = pilot
-		b.auto_flap = true
 	if frames == 8:
 		_save("ground")
 	if frames == 10:

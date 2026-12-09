@@ -69,7 +69,7 @@ func _process(delta: float) -> void:
 	# Ощущение скорости: поле зрения растёт, камера отъезжает и чуть дрожит,
 	# горизонт кренится вслед за птицей.
 	var airborne: bool = target.mode != Bird.Mode.GROUND and target.data != null
-	var vg: float = target.data.glide_speed if target.data else 15.0
+	var vg: float = target.data.cruise_speed if target.data else 15.0
 	var s := clampf(target.velocity.length() / vg, 0.0, 2.2) if airborne else 0.0
 	var fov_target := 68.0 + 22.0 * clampf(s - 0.5, 0.0, 1.5) / 1.5
 	_fov = lerpf(_fov, fov_target, 1.0 - exp(-3.0 * delta))

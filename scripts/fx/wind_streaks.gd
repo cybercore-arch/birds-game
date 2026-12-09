@@ -34,7 +34,7 @@ func _process(_delta: float) -> void:
 		return
 	var v := target.velocity
 	var speed := v.length()
-	var vg := target.data.glide_speed
+	var vg := target.data.cruise_speed
 	var strength := clampf((speed / vg - 0.55) / 0.9, 0.0, 1.0)
 	if strength <= 0.01:
 		return

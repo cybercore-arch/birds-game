@@ -9,9 +9,9 @@ var _help := Label.new()
 var _bars := Control.new()
 
 const HELP_TEXT := """Земля: WASD - ходьба, Shift - бег, Space - прыжок
-Ctrl (держать) - крылья: мышь вниз = взмах, мышь влево/вправо = крен, ЛКМ/Q и ПКМ/E - только левое/правое крыло
-В воздухе: W - раскрыть крылья (нос вверх, торможение), S - сложить крылья (пике, разгон), A/D - подруливание с Ctrl
-Отпустил Ctrl в воздухе - автополёт: летит туда, куда смотрит камера. F - вкл/выкл авто-взмахи
+Взлёт: подпрыгни (Space), зажми Ctrl и махни мышью вниз 1-2 раза
+Полёт: летишь туда, куда смотрит камера. W - разгон, S - торможение, Ctrl - взмахи (быстрее, тратит силы)
+Q / E - рывок в сторону. Пике разгоняет, набор высоты тормозит
 F1 - панель настройки физики    1 / 2 - колибри / орёл    R - на старт    Esc - освободить мышь"""
 
 
@@ -38,10 +38,8 @@ func _process(_delta: float) -> void:
 	if bird == null or bird.data == null:
 		return
 	var flap_text := ""
-	if bird.mode == Bird.Mode.AUTO:
-		flap_text = " | авто-взмахи %s" % ("вкл" if bird.auto_flap and not bird.exhausted else "выкл")
-	if bird.stalled and bird.mode != Bird.Mode.GROUND:
-		flap_text += " | СРЫВ"
+	if bird.exhausted:
+		flap_text = " | НЕТ СИЛ"
 	_status.text = "%s | %s | скорость %d м/с | высота %d м%s" % [
 		bird.data.display_name,
 		Bird.MODE_NAMES[bird.mode],

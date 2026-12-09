@@ -40,6 +40,7 @@ func _ready() -> void:
 	player.camera_rig = rig
 	add_child(player)
 	bird.controller = player
+	player.bird = bird
 
 	var hud := Hud.new()
 	hud.bird = bird

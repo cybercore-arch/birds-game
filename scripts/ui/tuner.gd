@@ -163,14 +163,10 @@ func _process(delta: float) -> void:
 		_refresh_rows()
 	_note_time = maxf(_note_time - delta, 0.0)
 	var b := bird
-	var sink := -b.velocity.y
-	var horizontal := Vector2(b.velocity.x, b.velocity.z).length()
-	var quality := horizontal / sink if sink > 0.3 else 0.0
 	var t := "ФИЗИКА %s   (F1 скрыть)\n" % _data.display_name
-	t += "v %.1f м/с  α %.1f°  β %.1f°  g %.2f  крылья %.2f%s\n" % [
-		b.velocity.length(), rad_to_deg(b.aoa), rad_to_deg(b.beta), b.load_g, b.spread,
-		"  СРЫВ" if b.stalled else ""]
-	t += "верт. %.1f м/с  качество %s\n" % [b.velocity.y, ("%.1f:1" % quality) if quality > 0.0 else "-"]
+	t += "v %.1f м/с (цель %.1f)  угол %.0f°  выносл. %d\n" % [
+		b.velocity.length(), b.target_speed, rad_to_deg(b.climb_angle), int(b.stamina)]
+	t += "вертикаль %.1f м/с\n" % b.velocity.y
 	t += "↑↓ выбор  ←→ значение (Shift быстрее)  PgUp/PgDn группа\nBackspace сброс  Del сброс всех  C копировать\n\n"
 	var first := clampi(_selected - VISIBLE_ROWS / 2, 0, maxi(_rows.size() - VISIBLE_ROWS, 0))
 	var last_group := ""
