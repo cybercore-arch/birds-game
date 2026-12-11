@@ -5,12 +5,11 @@ extends RefCounted
 
 var move := Vector2.ZERO        ## x: вправо(+)/влево(-), y: вперёд(+)/назад(-)
                                 ## на земле это ходьба, в воздухе y раскрывает (W) или складывает (S) крылья
-var run := false
+var run := false                ## Shift: бег на земле, ускорение у вертолётной птицы
 var jump := false               ## нажатие за этот тик (прыжок на земле)
-var wings := false              ## режим крыльев (Ctrl)
-var wing_left := false          ## управлять только левым крылом
-var wing_right := false         ## управлять только правым крылом
-var mouse_delta := Vector2.ZERO ## движение мыши за тик (только в режиме крыльев)
-var aim_yaw := 0.0              ## куда смотрит камера (для земли и автополёта)
+var jump_held := false          ## Space удерживается (вверх у вертолётной птицы)
+var wings := false              ## Ctrl: взмахи (взлёт и быстрый полёт), у вертолётной птицы - вниз
+var wing_left := false          ## Q удерживается (рывок влево в воздухе)
+var wing_right := false         ## E удерживается (рывок вправо в воздухе)
+var aim_yaw := 0.0              ## куда смотрит камера
 var aim_pitch := 0.0
-var toggle_auto_flap := false   ## нажатие за этот тик: вкл/выкл авто-взмахи (F)

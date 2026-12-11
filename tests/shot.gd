@@ -11,7 +11,6 @@ class Pilot:
 		intent.move = Vector2.ZERO
 		intent.jump = false
 		intent.wings = false
-		intent.mouse_delta = Vector2.ZERO
 		intent.aim_yaw = 1.2 if turn else 0.0
 		intent.aim_pitch = -1.3 if dive else CameraRig.NEUTRAL_PITCH
 
@@ -41,7 +40,7 @@ func _process(_delta: float) -> bool:
 	if frames == 8:
 		_save("ground")
 	if frames == 10:
-		b.launch(Vector3(150, 100, 160), 0.0, 0.0, Vector3(0, 0, -b.data.cruise_speed))
+		b.launch(Vector3(150, 100, 160), 0.0, 0.0, Vector3.ZERO if b.is_heli() else Vector3(0, 0, -b.data.cruise_speed))
 	if frames == 90:
 		_save("flight")
 		pilot.dive = true

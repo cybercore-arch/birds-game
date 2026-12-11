@@ -5,6 +5,7 @@ extends Resource
 ## Все числа можно крутить на лету: F1 в игре, потом C копирует значения в буфер.
 
 @export var display_name := "Птица"
+@export_enum("Самолёт", "Вертолёт") var flight_model := 0  ## 0 - аркадный самолёт, 1 - вертолёт (прямое управление)
 
 @export_group("Внешний вид")
 @export var size := 1.0                     ## множитель размера модели (1.0 = ~0.9 м в длину)
@@ -30,6 +31,7 @@ extends Resource
 @export var flap_stamina_cost := 14.0       ## расход в секунду: взмахи (взлёт и зажатый Ctrl в воздухе)
 @export var sprint_stamina_cost := 6.0      ## расход в секунду при разгоне на W
 @export var dash_stamina_cost := 12.0       ## расход на один рывок в сторону
+@export var burst_stamina_cost := 15.0      ## расход на один рывок вперёд (Shift)
 @export var stamina_regen_glide := 8.0      ## восстановление в секунду в полёте
 @export var stamina_regen_ground := 25.0
 @export var exhausted_recover := 0.3        ## после полного истощения силы вернутся при этой доле выносливости
@@ -53,13 +55,25 @@ extends Resource
 @export var bank_per_turn := 0.5            ## крен (рад) на каждый рад/с поворота
 @export var max_bank_deg := 60.0
 
-@export_group("Рывок в сторону (Q/E)")
-@export var dash_speed := 20.0
-@export var dash_cooldown := 1.2
+@export_group("Рывки")
+@export var dash_distance := 6.5            ## Q/E: смещение в сторону, м
+@export var dash_time := 0.7                ## длительность рывка в сторону, с (плавный разгон и торможение)
+@export var dash_cooldown := 1.0
+@export var burst_speed := 12.0             ## Shift в воздухе: прибавка скорости вперёд, затухает
+@export var burst_time := 0.9               ## за сколько секунд прибавка затухает
+@export var burst_cooldown := 2.0
 
-@export_group("Взлёт: ручные взмахи")
-@export var max_flap_accel := 24.0          ## ускорение от взмаха, м/с^2
-@export var full_flap_px_per_sec := 600.0   ## скорость мыши вниз, дающая полную силу взмаха
-@export var flap_lift_ratio := 0.85         ## доля взмаха, идущая вверх (больше g/max_flap_accel: умеет зависать)
-@export var flap_thrust_ratio := 0.9        ## доля взмаха, идущая вперёд
+@export_group("Взмахи (Ctrl на земле и в воздухе)")
+@export var max_flap_accel := 24.0          ## ускорение от взмахов, м/с^2
+@export var flap_lift_ratio := 0.85         ## доля, идущая вверх (больше g/max_flap_accel: умеет зависать)
+@export var flap_thrust_ratio := 0.9        ## доля, идущая вперёд
 @export var flap_speed_falloff := 1.6       ## взмахи перестают разгонять на скорости min_flight_speed * это число * 2
+
+@export_group("Вертолётный полёт (flight_model = 1)")
+@export var heli_speed := 11.0              ## WASD относительно камеры
+@export var heli_sprint_speed := 19.0       ## с Shift (тратит выносливость)
+@export var heli_climb_speed := 7.0         ## Space вверх, Ctrl вниз
+@export var heli_accel := 16.0              ## разгон и торможение, м/с^2
+@export var heli_turn_rate_deg := 260.0     ## поворот носа к камере
+@export var heli_tilt := 0.45               ## наклон корпуса от скорости, рад
+@export var heli_sprint_stamina_cost := 10.0

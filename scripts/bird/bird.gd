@@ -10,7 +10,10 @@ extends CharacterBody3D
 ## Полёт аркадный, ради боёв: направление движения плавно (с пределом скорости поворота) идёт
 ## за взглядом камеры, скорость задана напрямую: W разгон, S торможение, ничего - крейсер.
 ## Пике разгоняет, набор высоты тормозит, поэтому высота имеет цену, но срыва в воздухе нет.
-## Ctrl в воздухе - взмахи (скорость выше крейсера, тратят выносливость). Q/E - рывок в сторону.
+## Ctrl - взмахи (взлёт с земли и скорость выше крейсера в воздухе, тратят выносливость).
+## Q/E - плавный рывок в сторону с бочкой, Shift - рывок вперёд.
+## Вертолётные птицы (колибри, flight_model = 1) летают иначе: WASD относительно камеры,
+## Space вверх, Ctrl вниз, Shift быстрее, зависание на месте.
 ## Крен и анимация крыльев только показывают движение.
 ##
 ## Оси тела: -Z вперёд, +Y вверх, +X вправо. Крен roll > 0 - левый.
@@ -35,8 +38,6 @@ var ang := Vector3.ZERO        ## угловая скорость кувырка
 var yaw := 0.0                 ## производные от orient (камера, HUD, тесты); roll > 0 - левый крен
 var pitch := 0.0
 var roll := 0.0
-var wing_l := 0.0              ## положение левого крыла при взмахах мышью: -1 вверх ... +1 вниз
-var wing_r := 0.0
 var spread := 0.6              ## раскрытие крыльев для анимации: 0 сложены ... 1 раскрыты
 
 # телеметрия (HUD и панель настройки)
@@ -54,15 +55,20 @@ var updraft := Callable()      ## func(pos: Vector3) -> float: восходящ�
 var _model: BirdModel
 var _shape: CollisionShape3D
 var _time := 0.0
-var _flap_l := 0.0
-var _flap_r := 0.0
 var _spent := 0.0
 var _spin := Vector3.ZERO
-var _dash := Vector3.ZERO
+var _dash := Vector3.ZERO      ## текущая добавка скорости от рывка в сторону
+var _dash_axis := Vector3.RIGHT
+var _dash_side := 0.0
+var _dash_age := 99.0
 var _dash_timer := 0.0
-var _bank_kick := 0.0
+var _burst := 0.0              ## текущая добавка скорости от рывка вперёд
+var _burst_age := 99.0
+var _burst_timer := 0.0
+var _visual_roll := 0.0        ## бочка при рывке (только вид)
 var _prev_left := false
 var _prev_right := false
+var _prev_run := false
 var _bank := 0.0
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
@@ -97,9 +103,7 @@ func teleport(pos: Vector3, new_yaw: float) -> void:
 	health = data.max_health
 	stamina = data.stamina_max
 	exhausted = false
-	_flap_l = 0.0
-	_flap_r = 0.0
-	_dash = Vector3.ZERO
+	_reset_dashes()
 	_set_mode(Mode.GROUND)
 
 
@@ -113,8 +117,16 @@ func launch(pos: Vector3, new_yaw: float, new_pitch: float, vel: Vector3) -> voi
 	orient = Basis.from_euler(Vector3(pitch, yaw, roll), EULER_ORDER_YXZ)
 	basis = orient
 	ang = Vector3.ZERO
-	_dash = Vector3.ZERO
+	_reset_dashes()
 	velocity = vel
+
+
+func _reset_dashes() -> void:
+	_dash = Vector3.ZERO
+	_dash_age = 99.0
+	_burst = 0.0
+	_burst_age = 99.0
+	_visual_roll = 0.0
 
 
 func forward() -> Vector3:
@@ -125,9 +137,8 @@ func speed_ms() -> float:
 	return velocity.length()
 
 
-## Мышь сейчас считается взмахами (камера стоит), а не взглядом: разбег и падение на малой скорости.
-func mouse_is_flapping() -> bool:
-	return mode == Mode.GROUND or mode == Mode.WINGS or mode == Mode.FALL
+func is_heli() -> bool:
+	return data != null and data.flight_model == 1
 
 
 func _physics_process(delta: float) -> void:
@@ -138,6 +149,7 @@ func _physics_process(delta: float) -> void:
 		controller.poll(intent)
 	stun_time = maxf(stun_time - delta, 0.0)
 	_dash_timer = maxf(_dash_timer - delta, 0.0)
+	_burst_timer = maxf(_burst_timer - delta, 0.0)
 	flap_level = 0.0
 	_spent = 0.0
 
@@ -146,20 +158,24 @@ func _physics_process(delta: float) -> void:
 		Mode.GROUND, Mode.WINGS:
 			_ground(delta)
 		Mode.AUTO:
-			_fly(delta)
+			if is_heli():
+				_heli(delta)
+			else:
+				_fly(delta)
 		Mode.FALL:
 			_fall(delta)
 		Mode.STUN:
 			_stun(delta)
 	_prev_left = intent.wing_left
 	_prev_right = intent.wing_right
+	_prev_run = intent.run
 	_update_stamina(delta)
 
 	var before := velocity
 	move_and_slide()
 	_check_impacts(before)
 
-	basis = orient
+	basis = orient * Basis(Vector3.BACK, _visual_roll)
 	_animate_wings(delta)
 
 
@@ -170,7 +186,9 @@ func _update_mode() -> void:
 	if stun_time > 0.0 or dead:
 		new_mode = Mode.STUN
 	elif is_on_floor():
-		new_mode = Mode.WINGS if intent.wings else Mode.GROUND
+		new_mode = Mode.WINGS if (intent.wings and not is_heli()) else Mode.GROUND
+	elif is_heli():
+		new_mode = Mode.AUTO
 	else:
 		# гистерезис, чтобы режим не мигал на границе скорости
 		var threshold := data.min_flight_speed * (0.85 if mode == Mode.AUTO else 1.15)
@@ -188,7 +206,7 @@ func _set_mode(new_mode: int) -> void:
 # --- земля и взлёт --------------------------------------------------------------
 
 func _ground(delta: float) -> void:
-	var wings := intent.wings
+	var wings := intent.wings and not is_heli()
 	var dir := Vector3(intent.move.x, 0.0, -intent.move.y).rotated(Vector3.UP, intent.aim_yaw)
 	var moving := dir.length() > 0.01 and not wings
 	var speed := data.run_speed if intent.run else data.walk_speed
@@ -199,64 +217,46 @@ func _ground(delta: float) -> void:
 	velocity.z = horizontal.z
 	if is_on_floor():
 		velocity.y = -1.0
-		if intent.jump:
+		if intent.jump or (is_heli() and intent.jump_held):
 			velocity.y = data.jump_velocity
 	else:
 		velocity.y -= _gravity * delta
 	if moving:
 		yaw = lerp_angle(yaw, atan2(-dir.x, -dir.z), 1.0 - exp(-12.0 * delta))
 	if wings:
-		yaw -= intent.mouse_delta.x * 0.003 + intent.move.x * 1.2 * delta
+		# взмахи (Ctrl): птица разворачивается по камере, поднимает нос и разбегается
+		yaw = lerp_angle(yaw, intent.aim_yaw, 1.0 - exp(-6.0 * delta))
 		_flap_step(delta)
 	spread = move_toward(spread, 0.15, 3.0 * delta)
-	_level_on_ground(delta)
+	_level_on_ground(delta, 0.4 if wings else 0.0)
 
 
 ## На земле ориентация собирается из углов: нос и крен плавно выравниваются.
-func _level_on_ground(delta: float) -> void:
-	pitch = lerpf(pitch, 0.0, 1.0 - exp(-8.0 * delta))
+func _level_on_ground(delta: float, nose_up := 0.0) -> void:
+	pitch = lerpf(pitch, nose_up, 1.0 - exp(-8.0 * delta))
 	roll = lerpf(roll, 0.0, 1.0 - exp(-8.0 * delta))
 	_bank = roll
 	ang = Vector3.ZERO
+	_visual_roll = 0.0
 	orient = Basis.from_euler(Vector3(pitch, yaw, roll), EULER_ORDER_YXZ)
 
 
-## Взмахи мышью: сила = скорость движения мыши вниз, с инерцией крыла (быстрый удар, медленный спад).
-## Даёт ускорение вверх и вперёд по носу. ЛКМ/Q и ПКМ/E - только левое или правое крыло.
+## Взмахи (Ctrl): ускорение вверх и вперёд по носу. Чем быстрее летим, тем меньше от них толку.
+## Тратят выносливость. Без сил взмахи слабые.
 func _flap_step(delta: float) -> void:
-	var dy := intent.mouse_delta.y
-	var use_l := true
-	var use_r := true
-	if intent.wing_left != intent.wing_right:
-		use_l = intent.wing_left
-		use_r = intent.wing_right
-	var stroke := clampf(maxf(dy, 0.0) / delta / data.full_flap_px_per_sec, 0.0, 1.0)
-	var target_l := stroke if use_l else 0.0
-	var target_r := stroke if use_r else 0.0
-	_flap_l = lerpf(_flap_l, target_l, 1.0 - exp(-(40.0 if target_l > _flap_l else 6.0) * delta))
-	_flap_r = lerpf(_flap_r, target_r, 1.0 - exp(-(40.0 if target_r > _flap_r else 6.0) * delta))
-	if use_l:
-		wing_l = clampf(wing_l + dy * 0.015, -1.0, 1.0)
-	if use_r:
-		wing_r = clampf(wing_r + dy * 0.015, -1.0, 1.0)
-	wing_l = move_toward(wing_l, 0.0, 1.2 * delta)
-	wing_r = move_toward(wing_r, 0.0, 1.2 * delta)
-
-	var flap := (_flap_l + _flap_r) * 0.5
 	var tired := 0.2 if exhausted else 1.0
 	var eff := clampf(1.0 - velocity.length() / (data.min_flight_speed * data.flap_speed_falloff * 2.0), 0.0, 1.0) * tired
-	velocity += (orient.y * data.flap_lift_ratio + forward() * data.flap_thrust_ratio) * flap * data.max_flap_accel * eff * delta
-	flap_level = flap
-	if flap > 0.03:
-		_spent += flap * data.flap_stamina_cost * delta
+	velocity += (orient.y * data.flap_lift_ratio + forward() * data.flap_thrust_ratio) * data.max_flap_accel * eff * delta
+	flap_level = 1.0
+	_spent += data.flap_stamina_cost * delta
 
 
 # --- полёт ---------------------------------------------------------------------
 
 func _fly(delta: float) -> void:
 	var base := velocity - _dash
-	var speed := base.length()
-	var cur_dir := base / speed if speed > 0.1 else forward()
+	var speed := maxf(base.length() - _burst, 0.0)
+	var cur_dir := base.normalized() if base.length() > 0.1 else forward()
 
 	# скорость: ничего - крейсер, W - разгон, S - торможение, Ctrl - взмахи
 	var tired := exhausted
@@ -298,19 +298,8 @@ func _fly(delta: float) -> void:
 	speed = clampf(speed, 0.0, data.max_dive_speed)
 	climb_angle = gamma
 
-	# рывок в сторону: нажатие Q или E
-	var left_press := intent.wing_left and not _prev_left
-	var right_press := intent.wing_right and not _prev_right
-	if (left_press or right_press) and _dash_timer <= 0.0 and not tired and stamina >= data.dash_stamina_cost:
-		var side := 1.0 if right_press else -1.0
-		_dash = orient.x * side * data.dash_speed
-		_dash_timer = data.dash_cooldown
-		_bank_kick = -side * 1.2
-		stamina -= data.dash_stamina_cost
-	_dash *= exp(-5.0 * delta)
-	_bank_kick *= exp(-6.0 * delta)
-
-	velocity = new_dir * speed + _dash
+	_update_dashes(delta, tired)
+	velocity = new_dir * (speed + _burst) + _dash
 
 	if updraft.is_valid():
 		var w: float = updraft.call(global_position)
@@ -322,13 +311,85 @@ func _fly(delta: float) -> void:
 	var new_heading := atan2(-new_dir.x, -new_dir.z)
 	var turn_rate := wrapf(new_heading - old_heading, -PI, PI) / delta if Vector2(new_dir.x, new_dir.z).length() > 0.2 else 0.0
 	var max_bank := deg_to_rad(data.max_bank_deg)
-	var bank_target := clampf(turn_rate * data.bank_per_turn * cos(gamma), -max_bank, max_bank) + _bank_kick
+	var bank_target := clampf(turn_rate * data.bank_per_turn * cos(gamma), -max_bank, max_bank)
 	_bank = lerpf(_bank, bank_target, 1.0 - exp(-8.0 * delta))
 	_set_orient(new_dir, _bank, delta, 14.0)
 
 	# анимация: чем быстрее, тем плотнее сложены крылья; торможение раскрывает их
 	var spread_target := clampf(inverse_lerp(data.max_speed, data.brake_speed, speed), 0.0, 1.0) * 0.85 + 0.15
 	spread = lerpf(spread, spread_target, 1.0 - exp(-6.0 * delta))
+
+
+## Рывки: Q/E - плавный рывок в сторону с бочкой, Shift - рывок вперёд (самолётные птицы).
+## Оба имеют плавный разгон и торможение, поэтому не дёргают камеру.
+func _update_dashes(delta: float, tired: bool) -> void:
+	var left_press := intent.wing_left and not _prev_left
+	var right_press := intent.wing_right and not _prev_right
+	if (left_press or right_press) and _dash_timer <= 0.0 and not tired and stamina >= data.dash_stamina_cost:
+		_dash_side = 1.0 if right_press else -1.0
+		_dash_axis = orient.x
+		_dash_age = 0.0
+		_dash_timer = data.dash_cooldown
+		stamina -= data.dash_stamina_cost
+	if _dash_age < data.dash_time:
+		_dash_age += delta
+		var x := clampf(_dash_age / data.dash_time, 0.0, 1.0)
+		# sin^2: скорость плавно растёт от нуля и затухает до нуля, смещение равно dash_distance
+		var peak := 2.0 * data.dash_distance / data.dash_time
+		_dash = _dash_axis * _dash_side * peak * sin(PI * x) * sin(PI * x)
+		_visual_roll = -_dash_side * TAU * smoothstep(0.0, 1.0, x)
+	else:
+		_dash = Vector3.ZERO
+		_visual_roll = 0.0
+
+	var burst_press := intent.run and not _prev_run
+	if burst_press and not is_heli() and _burst_timer <= 0.0 and not tired and stamina >= data.burst_stamina_cost:
+		_burst_age = 0.0
+		_burst_timer = data.burst_cooldown
+		stamina -= data.burst_stamina_cost
+	if _burst_age < data.burst_time:
+		_burst_age += delta
+		var bx := sin(PI * clampf(_burst_age / data.burst_time, 0.0, 1.0))
+		_burst = data.burst_speed * bx * bx
+	else:
+		_burst = 0.0
+
+
+## Вертолётный полёт (колибри): направление задаёт WASD относительно камеры, Space вверх, Ctrl вниз,
+## Shift быстрее. Без нажатий птица зависает на месте. Корпус наклоняется по движению.
+func _heli(delta: float) -> void:
+	var tired := exhausted
+	var sprint := intent.run and not tired
+	var speed := data.heli_sprint_speed if sprint else data.heli_speed
+	var horizontal := Vector3(intent.move.x, 0.0, -intent.move.y).rotated(Vector3.UP, intent.aim_yaw)
+	if horizontal.length() > 1.0:
+		horizontal = horizontal.normalized()
+	var vert := float(intent.jump_held) - float(intent.wings)
+	var wanted := horizontal * speed
+	wanted.y = vert * data.heli_climb_speed
+	target_speed = wanted.length()
+	if sprint and horizontal.length() > 0.1:
+		_spent += data.heli_sprint_stamina_cost * delta
+
+	var base := velocity - _dash
+	base = base.move_toward(wanted, data.heli_accel * delta)
+	_update_dashes(delta, tired)
+	velocity = base + _dash
+	climb_angle = asin(clampf(velocity.y / maxf(velocity.length(), 0.1), -1.0, 1.0))
+
+	# нос к камере, корпус наклоняется по скорости (вперёд - вниз носом, вбок - в бок)
+	var step := deg_to_rad(data.heli_turn_rate_deg) * delta
+	var err := wrapf(intent.aim_yaw - yaw, -PI, PI)
+	yaw += clampf(err * (1.0 - exp(-10.0 * delta)), -step, step)
+	var local := Basis.from_euler(Vector3(0.0, yaw, 0.0)).transposed() * base
+	var tilt_pitch := -clampf(-local.z / data.heli_sprint_speed, -1.0, 1.0) * data.heli_tilt * 1.4
+	var tilt_roll := -clampf(local.x / data.heli_sprint_speed, -1.0, 1.0) * data.heli_tilt * 1.4
+	pitch = lerpf(pitch, tilt_pitch, 1.0 - exp(-8.0 * delta))
+	roll = lerpf(roll, tilt_roll, 1.0 - exp(-8.0 * delta))
+	_bank = roll
+	orient = Basis.from_euler(Vector3(pitch, yaw, roll), EULER_ORDER_YXZ)
+	spread = lerpf(spread, 1.0, 1.0 - exp(-6.0 * delta))
+	flap_level = 0.6
 
 
 ## Ориентация по направлению движения и крену, со сглаживанием.
@@ -347,13 +408,13 @@ func _set_orient(dir: Vector3, bank: float, delta: float, rate: float) -> void:
 
 func _fall(delta: float) -> void:
 	# Скорости не хватает: обычная гравитация, нос смотрит по движению.
-	# Ctrl + мышь вниз = взмахи: тянут вверх и вперёд и возвращают в полёт.
+	# Ctrl = взмахи: тянут вверх и вперёд по камере и возвращают в полёт.
 	velocity.y -= _gravity * delta
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z) * exp(-0.3 * delta)
 	velocity.x = horizontal.x
 	velocity.z = horizontal.z
 	if intent.wings:
-		yaw -= intent.mouse_delta.x * 0.003 + intent.move.x * 1.2 * delta
+		yaw = lerp_angle(yaw, intent.aim_yaw, 1.0 - exp(-6.0 * delta))
 		_flap_step(delta)
 		pitch = lerpf(pitch, 0.6, 1.0 - exp(-4.0 * delta))
 	else:
@@ -364,6 +425,7 @@ func _fall(delta: float) -> void:
 			yaw = lerp_angle(yaw, atan2(-velocity.x, -velocity.z), 1.0 - exp(-3.0 * delta))
 	roll = lerpf(roll, 0.0, 1.0 - exp(-4.0 * delta))
 	_bank = roll
+	_visual_roll = 0.0
 	spread = lerpf(spread, 0.7, 1.0 - exp(-4.0 * delta))
 	orient = Basis.from_euler(Vector3(pitch, yaw, roll), EULER_ORDER_YXZ)
 
@@ -375,7 +437,7 @@ func _stun(delta: float) -> void:
 	var w := ang.length()
 	if w > 0.0001:
 		orient = (orient * Basis(ang / w, w * delta)).orthonormalized()
-	_dash = Vector3.ZERO
+	_reset_dashes()
 	velocity.y -= _gravity * delta
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z) * exp(-0.5 * delta)
 	if is_on_floor():
@@ -438,18 +500,19 @@ func _animate_wings(delta: float) -> void:
 	var target_r := 0.0
 	match mode:
 		Mode.AUTO:
-			if flap_level > 0.1:
+			if is_heli():
+				target_l = sin(_time * 40.0) * 0.55   # быстрое жужжание, как у колибри
+			elif flap_level > 0.1:
 				target_l = sin(_time * 12.0) * 0.8
-				target_r = target_l
 			else:
 				target_l = 0.05 * sin(_time * 2.0)
-				target_r = target_l
+			target_r = target_l
 		Mode.GROUND, Mode.WINGS, Mode.FALL:
-			target_l = wing_l * 0.95
-			target_r = wing_r * 0.95
-			if mode == Mode.FALL and not intent.wings:
+			if flap_level > 0.1:
+				target_l = sin(_time * (40.0 if is_heli() else 12.0)) * 0.8
+			elif mode == Mode.FALL:
 				target_l = sin(_time * 14.0) * 0.5
-				target_r = target_l
+			target_r = target_l
 		Mode.STUN:
 			target_l = sin(_time * 17.0) * 0.6
 			target_r = -target_l

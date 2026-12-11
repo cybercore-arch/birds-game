@@ -5,9 +5,7 @@ extends BirdController
 
 @export var camera_rig: CameraRig
 @export var mouse_sensitivity := 0.0025
-var bird: Bird  ## нужна, чтобы знать, когда мышь отдана взмахам
 
-var _mouse := Vector2.ZERO
 var _jump_pressed := false
 
 
@@ -15,11 +13,8 @@ func _input(event: InputEvent) -> void:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
 	if event is InputEventMouseMotion:
-		_mouse += event.relative
-		if Input.is_key_pressed(KEY_CTRL) and bird and bird.mouse_is_flapping():
-			pass                                           # взлёт: мышь = взмахи, камера стоит
-		elif camera_rig:
-			camera_rig.look(event.relative * mouse_sensitivity)  # камера
+		if camera_rig:
+			camera_rig.look(event.relative * mouse_sensitivity)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode == KEY_SPACE:
 			_jump_pressed = true
@@ -31,13 +26,12 @@ func poll(intent: BirdIntent) -> void:
 		_axis(KEY_W, KEY_S))
 	intent.run = Input.is_physical_key_pressed(KEY_SHIFT)
 	intent.jump = _jump_pressed
+	intent.jump_held = Input.is_physical_key_pressed(KEY_SPACE)
 	_jump_pressed = false
 
 	intent.wings = Input.is_key_pressed(KEY_CTRL)
-	intent.wing_left = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_physical_key_pressed(KEY_Q)
-	intent.wing_right = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_physical_key_pressed(KEY_E)
-	intent.mouse_delta = _mouse
-	_mouse = Vector2.ZERO
+	intent.wing_left = Input.is_physical_key_pressed(KEY_Q)
+	intent.wing_right = Input.is_physical_key_pressed(KEY_E)
 
 	if camera_rig:
 		intent.aim_yaw = camera_rig.yaw

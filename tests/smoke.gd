@@ -18,7 +18,7 @@ class ScriptedController:
 		intent.wings = false
 		intent.wing_left = false
 		intent.wing_right = false
-		intent.mouse_delta = Vector2.ZERO
+		intent.jump_held = false
 		intent.aim_yaw = 0.0
 		intent.aim_pitch = CameraRig.NEUTRAL_PITCH
 		frame += 1
@@ -46,19 +46,26 @@ func _initialize() -> void:
 	main_node = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main_node)
 	scenarios = [
-		{"name": "взлёт", "frames": 300, "fn": _fn_takeoff},
-		{"name": "крейсер", "frames": 360, "fn": _fn_idle, "fly": true},
-		{"name": "разгон (W)", "frames": 360, "fn": _fn_sprint, "fly": true},
-		{"name": "торможение (S)", "frames": 360, "fn": _fn_brake, "fly": true},
-		{"name": "взмахи в воздухе (Ctrl)", "frames": 360, "fn": _fn_flap, "fly": true},
-		{"name": "поворот на 90", "frames": 300, "fn": _fn_turn, "fly": true},
-		{"name": "набор высоты", "frames": 480, "fn": _fn_climb, "fly": true},
-		{"name": "пикирование", "frames": 240, "fn": _fn_dive, "fly": true},
-		{"name": "падение и выход", "frames": 420, "fn": _fn_idle, "vel": Vector3(0, 0, -3), "pitch": 0.5},
+		{"name": "взлёт", "for": "plane", "frames": 300, "fn": _fn_takeoff},
+		{"name": "крейсер", "for": "plane", "frames": 360, "fn": _fn_idle, "fly": true},
+		{"name": "разгон (W)", "for": "plane", "frames": 360, "fn": _fn_sprint, "fly": true},
+		{"name": "торможение (S)", "for": "plane", "frames": 360, "fn": _fn_brake, "fly": true},
+		{"name": "взмахи в воздухе (Ctrl)", "for": "plane", "frames": 360, "fn": _fn_flap, "fly": true},
+		{"name": "поворот на 90", "for": "plane", "frames": 300, "fn": _fn_turn, "fly": true},
+		{"name": "набор высоты", "for": "plane", "frames": 480, "fn": _fn_climb, "fly": true},
+		{"name": "пикирование", "for": "plane", "frames": 240, "fn": _fn_dive, "fly": true},
+		{"name": "падение и выход", "for": "plane", "frames": 420, "fn": _fn_idle, "vel": Vector3(0, 0, -3), "pitch": 0.5},
 		{"name": "рывок в сторону (E)", "frames": 120, "fn": _fn_dash, "fly": true},
-		{"name": "выносливость кончается", "frames": 1000, "fn": _fn_exhaust, "fly": true},
-		{"name": "удар о землю", "frames": 240, "fn": _fn_dive, "fly": true, "above_ground": 60.0},
-		{"name": "восходящий поток", "frames": 120, "fn": _fn_idle, "thermal": true},
+		{"name": "рывок вперёд (Shift)", "for": "plane", "frames": 180, "fn": _fn_burst, "fly": true},
+		{"name": "выносливость кончается", "for": "plane", "frames": 1000, "fn": _fn_exhaust, "fly": true},
+		{"name": "удар о землю", "for": "plane", "frames": 240, "fn": _fn_dive, "fly": true, "above_ground": 60.0},
+		{"name": "восходящий поток", "for": "plane", "frames": 120, "fn": _fn_idle, "thermal": true},
+		{"name": "вертолёт: старт с земли", "for": "heli", "frames": 180, "fn": _fn_heli_up},
+		{"name": "вертолёт: зависание", "for": "heli", "frames": 180, "fn": _fn_idle, "fly": true},
+		{"name": "вертолёт: вперёд (W)", "for": "heli", "frames": 180, "fn": _fn_sprint, "fly": true},
+		{"name": "вертолёт: ускорение (Shift)", "for": "heli", "frames": 240, "fn": _fn_heli_sprint, "fly": true},
+		{"name": "вертолёт: вверх и вниз", "for": "heli", "frames": 330, "fn": _fn_heli_vert, "fly": true},
+		{"name": "вертолёт: вбок (A)", "for": "heli", "frames": 180, "fn": _fn_heli_strafe, "fly": true},
 	]
 	var only: Array = OS.get_cmdline_user_args()
 	var bird_indices := [0, 1]
@@ -68,6 +75,10 @@ func _initialize() -> void:
 		bird_indices = [0]
 	for b in bird_indices:
 		for sc in scenarios:
+			var want: String = sc.get("for", "")
+			var heli_bird: bool = (b == 0)   # колибри - вертолёт
+			if want == "plane" and heli_bird or want == "heli" and not heli_bird:
+				continue
 			queue.append([b, sc])
 
 
@@ -115,7 +126,7 @@ func _begin(item: Array) -> void:
 			pos.y = world.height_at(pos.x, pos.z) + current["above_ground"]
 		var v := Vector3.ZERO
 		if current.has("fly"):
-			v = Vector3(0, 0, -bird.data.cruise_speed)
+			v = Vector3.ZERO if bird.is_heli() else Vector3(0, 0, -bird.data.cruise_speed)
 		elif current.has("thermal"):
 			var t: Vector4 = world.thermals[0]
 			pos = Vector3(t.x, world.height_at(t.x, t.y) + 40.0, t.y + 6.0)
@@ -210,7 +221,11 @@ func _finish(bird: Bird) -> void:
 			_check("возвращается в полёт", modes_seen.has("Полёт"), str(modes_seen.keys()))
 		"рывок в сторону (E)":
 			var dx: float = last["pos"].x - first["pos"].x
-			_check("рывок смещает вправо больше чем на 3 м", dx > 3.0, "сдвиг %.1f м" % dx)
+			_check("рывок смещает вправо на dash_distance (±1.5 м)", absf(dx - d.dash_distance) < 1.5, "сдвиг %.1f м, цель %.1f" % [dx, d.dash_distance])
+			var max_acc := 0.0
+			for k in range(1, samples.size()):
+				max_acc = maxf(max_acc, absf(samples[k]["pos"].x - 2.0 * samples[k - 1]["pos"].x + (samples[k - 2]["pos"].x if k >= 2 else samples[k - 1]["pos"].x)) * 3600.0)
+			_check("рывок плавный (боковое ускорение < 140 м/с^2)", max_acc < 140.0, "макс %.0f" % max_acc)
 		"выносливость кончается":
 			var min_stamina := 1e9
 			var got_exhausted := false
@@ -234,6 +249,25 @@ func _finish(bird: Bird) -> void:
 			_check("удар зафиксирован", crashed_impact > d.crash_speed, "скорость удара %.1f" % crashed_impact)
 			_check("здоровье упало или птица погибла", died_flag or last["health"] < d.max_health, "%.1f" % last["health"])
 			_check("оглушение включалось", modes_seen.has("Оглушён"), str(modes_seen.keys()))
+		"рывок вперёд (Shift)":
+			_check("рывок вперёд добавляет скорость (> крейсер + 6)", max_speed > d.cruise_speed + 6.0, "макс %.1f" % max_speed)
+			_check("после рывка скорость возвращается к крейсеру (±1.5)", absf(last["speed"] - d.cruise_speed) < 1.5, "в конце %.1f" % last["speed"])
+		"вертолёт: старт с земли":
+			_check("взлетает с земли (> 4 м за 3 с)", max_y - first["y"] > 4.0, "набрал %.1f м" % (max_y - first["y"]))
+			_check("не падает в режим падения", not modes_seen.has("Падение"), str(modes_seen.keys()))
+		"вертолёт: зависание":
+			_check("висит на месте (скорость < 0.5, высота ±0.5)", last["speed"] < 0.5 and absf(last["y"] - first["y"]) < 0.5, "скорость %.2f, dy %.2f" % [last["speed"], last["y"] - first["y"]])
+		"вертолёт: вперёд (W)":
+			_check("разгоняется до heli_speed (±1)", absf(last["speed"] - d.heli_speed) < 1.0, "в конце %.1f" % last["speed"])
+			_check("летит вперёд по камере (-Z)", last["pos"].z < first["pos"].z - 10.0, "dz %.1f" % (last["pos"].z - first["pos"].z))
+		"вертолёт: ускорение (Shift)":
+			_check("Shift разгоняет до heli_sprint_speed (±1)", absf(max_speed - d.heli_sprint_speed) < 1.0, "макс %.1f" % max_speed)
+			_check("выносливость тратится", last["stamina"] < first["stamina"], "%.1f -> %.1f" % [first["stamina"], last["stamina"]])
+		"вертолёт: вверх и вниз":
+			_check("Space поднимает", max_y - first["y"] > 12.0, "набрал %.1f м" % (max_y - first["y"]))
+			_check("Ctrl опускает", max_y - last["y"] > 12.0, "спуск %.1f м" % (max_y - last["y"]))
+		"вертолёт: вбок (A)":
+			_check("A сдвигает влево (-X) без разворота", last["pos"].x < first["pos"].x - 10.0 and absf(last["yaw"]) < 0.1, "dx %.1f yaw %.2f" % [last["pos"].x - first["pos"].x, last["yaw"]])
 		"восходящий поток":
 			var best := 0.0
 			for s in samples:
@@ -267,9 +301,6 @@ func _fn_takeoff(frame: int, i: BirdIntent) -> void:
 	i.wings = true
 	if frame == 30:
 		i.jump = true
-	# серия взмахов: 4 тика мышь вниз, 4 тика вверх
-	var phase := (frame - 30) % 12
-	i.mouse_delta = Vector2(0, 40) if phase < 4 else Vector2(0, -20)
 	if frame > 70:
 		i.aim_pitch = 0.3   # после отрыва тянем камеру вверх
 
@@ -300,6 +331,30 @@ func _fn_dive(_frame: int, i: BirdIntent) -> void:
 
 func _fn_dash(frame: int, i: BirdIntent) -> void:
 	i.wing_right = frame >= 10 and frame < 14
+
+
+func _fn_burst(frame: int, i: BirdIntent) -> void:
+	i.run = frame >= 10 and frame < 14
+
+
+func _fn_heli_up(frame: int, i: BirdIntent) -> void:
+	i.jump_held = frame >= 20
+
+
+func _fn_heli_sprint(_frame: int, i: BirdIntent) -> void:
+	i.move.y = 1.0
+	i.run = true
+
+
+func _fn_heli_vert(frame: int, i: BirdIntent) -> void:
+	if frame < 150:
+		i.jump_held = true
+	elif frame < 300:
+		i.wings = true
+
+
+func _fn_heli_strafe(_frame: int, i: BirdIntent) -> void:
+	i.move.x = -1.0
 
 
 func _fn_exhaust(_frame: int, i: BirdIntent) -> void:
